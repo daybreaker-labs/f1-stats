@@ -16,8 +16,13 @@ case "${1:-}" in
       echo "Refusing to replace custom core.hooksPath: $hooks" >&2; exit 1
     fi
     if [ -z "$hooks" ]; then
-      if [ "$(git config --bool --get extensions.worktreeConfig || true)" != true ]; then
-        echo 'Enable extensions.worktreeConfig in the main repository before setting worktree-specific hooks.' >&2; exit 1
+      if [[ "$(git config --local --bool --get extensions.worktreeConfig || true)" != true ]]; then
+        # These options must be migrated by the clone owner before enabling the extension.
+        if git config --local --get core.worktree >/dev/null || git config --local --bool --get core.bare | grep -qx true; then
+          echo 'Cannot safely enable per-worktree configuration in this clone.' >&2
+          exit 1
+        fi
+        git config --local extensions.worktreeConfig true
       fi
       git config --worktree core.hooksPath .githooks
     fi
