@@ -22,7 +22,21 @@ page performance is qualified; GitOps `OTEL_*` settings have no effect in this i
 3. Publish an unused `<upstream sha7>-<packaging sha7>` tag and verify its image-index digest. Existing tags are never overwritten; a manual rebuild can supply a suffix.
 4. Promote the digest through a reviewed GitOps change, wait for public health checks, and post `daybreaker/f1-stats-release` on the upstream commit.
 
+Pull requests that touch `images/f1-stats/` run [the image check](.github/workflows/image-check.yml): the same build, smoke test and migration rehearsal as a release, without credentials and with its own layer cache. Merging such a change to `main` starts a production release.
+
 The upstream commit status links to this public repository's run. A failed release opens a failure issue; a new commit or explicit manual retry starts another attempt. Promotion updates GitOps before live verification, so a verification failure can leave the new digest deployed. There is no automatic rollback, and database migrations can prevent restoring an older application image.
+
+## Repair agent
+
+After a failed release, the `report` job sends the run ID, run attempt and both commit SHAs to a T3 Code webhook. A T3 scheduled task then starts an agent that repairs the release ([FOUND-463](https://linear.app/daybreaker-labs/issue/FOUND-463)). Its limits are instructions in that task; GitHub does not enforce them:
+
+- It merges its own pull request only when every check is green and the diff touches only `images/f1-stats/**` or `renovate.json`.
+- It may dispatch the release again with a `tag_suffix` after a temporary publish or promote failure.
+- It may open a pull request on the upstream application, and never merges there.
+- It does not roll back a release that is live but unhealthy.
+- It stops after two fix attempts for one upstream commit and labels the Linear issue `Needs owner action`.
+
+The webhook URL is a credential: anyone holding it can start the agent. Keep it only in the `T3_HEAL_WEBHOOK_URL` secret of the `release` environment. Delete that secret to turn the agent off; releases and Linear issues keep working without it. A failure in the `resolve` job starts no agent, because the next poll retries it.
 
 ## Configuration
 
@@ -30,7 +44,7 @@ All secrets belong in the `release` environment, restricted to `main`. Only the 
 
 | Kind | Names |
 | --- | --- |
-| Environment secrets | `OCIR_AUTH_TOKEN`, `F1_DEPLOY_APP_ID`, `F1_DEPLOY_APP_PRIVATE_KEY`, `F1_STATUS_APP_ID`, `F1_STATUS_APP_PRIVATE_KEY`, `LINEAR_API_KEY` |
+| Environment secrets | `OCIR_AUTH_TOKEN`, `F1_DEPLOY_APP_ID`, `F1_DEPLOY_APP_PRIVATE_KEY`, `F1_STATUS_APP_ID`, `F1_STATUS_APP_PRIVATE_KEY`, `LINEAR_API_KEY`, `T3_HEAL_WEBHOOK_URL` (optional) |
 | Repository variables | `OCIR_USERNAME`, `F1_STATS_AUTO_DEPLOY`, `CI_RUNNER`, `CI_LARGE_RUNNER` |
 | Optional upstream overrides | `F1_STATS_UPSTREAM_OWNER`, `F1_STATS_UPSTREAM_NAME` |
 
