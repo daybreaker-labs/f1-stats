@@ -15,7 +15,7 @@ FROM docker.io/library/composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc3
 
 # PHP 8.4 runs past Laravel 13's security support. 8.5 is not usable yet: the
 # PhpSpreadsheet 1.x that maatwebsite/excel 3.1 requires declares <8.5.
-FROM docker.io/library/php:8.6-fpm-trixie@sha256:df9ead21fc3a43c80587a5461db3b859b0f6e3effe5da33a22fc762d5d8a4364 AS runtime
+FROM docker.io/library/php:8.4-fpm-trixie@sha256:212c3c9fc09d58f6b1a12b0b4a6a90fd44a209299a67633c2bccbc1dd53c55e0 AS runtime
 COPY apt.conf /etc/apt/apt.conf.d/80-f1-build
 # Runtime installs precede application copies so the persistent arm64 builder
 # can reuse them across upstream releases.
