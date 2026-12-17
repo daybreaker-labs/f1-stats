@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Builds f1-stats:qualification and checks the running container. The release
+# and the pull request check both run it from a directory that holds this
+# repository in stack/ and the application in upstream/. Needs UPSTREAM_SHA,
+# PACKAGING_SHA and UPSTREAM_REPO.
+set -euo pipefail
+
+docker buildx build --platform linux/arm64 --load --provenance=false \
+  --build-context app=upstream --build-arg UPSTREAM_SHA="$UPSTREAM_SHA" \
+  --build-arg PACKAGING_SHA="$PACKAGING_SHA" --build-arg UPSTREAM_REPO="$UPSTREAM_REPO" \
+  -t f1-stats:qualification stack/images/f1-stats
+test "$(docker image inspect f1-stats:qualification --format '{{.Architecture}}')" = arm64
+# A throwaway key: the health page and the login form need neither a
+# real key nor a database. Probes run inside the container so they
+# do not depend on where a remote Docker daemon publishes ports.
+key="base64:$(openssl rand -base64 32)"
+docker run -d --name f1-stats-smoke \
+  -e APP_KEY="$key" -e APP_ENV=production -e APP_DEBUG=false \
+  f1-stats:qualification
+ok=0
+for _ in $(seq 1 30); do
+  if docker exec f1-stats-smoke curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1; then ok=1; break; fi
+  sleep 2
+done
+status=$(docker exec f1-stats-smoke curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/users/login || true)
+revision=$(docker exec f1-stats-smoke curl -sI http://127.0.0.1:8080/healthz | tr -d '\r' | sed -n 's/^[Xx]-[Ff]1-[Rr]evision: //p' || true)
+headers=$(docker exec f1-stats-smoke curl -fsSI http://127.0.0.1:8080/users/login | tr -d '\r')
+grep -Fx 'Strict-Transport-Security: max-age=300' <<< "$headers"
+grep -E '^Content-Security-Policy-Report-Only: .*report-uri /_csp/report$' <<< "$headers"
+if grep -q '^Content-Security-Policy:' <<< "$headers"; then exit 1; fi
+report_status=$(docker exec f1-stats-smoke curl -s -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/csp-report' \
+  --data '{"csp-report":{"document-uri":"https://example.invalid/private?token=discard","effective-directive":"script-src-elem","blocked-uri":"inline"}}' \
+  http://127.0.0.1:8080/_csp/report)
+test "$report_status" = 204
+docker logs f1-stats-smoke 2>&1 | grep -F '"event":"csp_violation"'
+docker logs f1-stats-smoke
+docker rm -f f1-stats-smoke > /dev/null
+test "$ok" = 1
+test "$status" = 200
+test "$revision" = "$UPSTREAM_SHA"
+docker image inspect f1-stats:qualification --format '{{.Size}}'
+docker run --rm --entrypoint php f1-stats:qualification -m

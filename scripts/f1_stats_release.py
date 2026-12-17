@@ -2,13 +2,14 @@
 """Steps of the F1 Stats release workflow (.github/workflows/f1-stats-image.yml).
 
 Standard library only, and it never runs or imports upstream code: each command
-talks to GitHub or Linear with the one token its job was given.
+talks to GitHub, Linear or T3 with the one token its job was given.
 
   resolve  decide whether this run releases, and what
   promote  pin the published digest in daybreaker-gitops through a merged PR
   verify   wait for the public hostname to serve that release
   status   post the commit status
   linear   open a Linear issue for a failed release
+  heal     start the T3 agent that repairs a failed release
 """
 
 from __future__ import annotations
@@ -461,12 +462,34 @@ def open_linear_issue() -> None:
     )
 
 
+def start_heal() -> None:
+    url = env("T3_HEAL_WEBHOOK_URL", "")
+    if not url:
+        print("repair agent is not configured")
+        return
+    # Identifiers only: the agent reads the run itself, so no log text from
+    # upstream code travels in the request.
+    request(
+        url,
+        method="POST",
+        body={
+            "route": "f1-stats-release",
+            "run_id": env("GITHUB_RUN_ID"),
+            "run_attempt": env("GITHUB_RUN_ATTEMPT"),
+            "upstream_sha": env("UPSTREAM_SHA"),
+            "packaging_sha": env("PACKAGING_SHA"),
+        },
+    )
+    print("started the repair agent")
+
+
 COMMANDS = {
     "resolve": resolve,
     "promote": promote,
     "verify": verify,
     "status": post_status,
     "linear": open_linear_issue,
+    "heal": start_heal,
 }
 
 

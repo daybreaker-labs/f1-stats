@@ -166,80 +166,10 @@ jobs:
         env:
           UPSTREAM_SHA: ${{ needs.resolve.outputs.upstream_sha }}
           PACKAGING_SHA: ${{ needs.resolve.outputs.packaging_sha }}
-        run: |
-          docker buildx build --platform linux/arm64 --load --provenance=false \
-            --build-context app=upstream --build-arg UPSTREAM_SHA="$UPSTREAM_SHA" \
-            --build-arg PACKAGING_SHA="$PACKAGING_SHA" --build-arg UPSTREAM_REPO="$UPSTREAM_REPO" \
-            -t f1-stats:qualification stack/images/f1-stats
-          test "$(docker image inspect f1-stats:qualification --format '{{.Architecture}}')" = arm64
-          # A throwaway key: the health page and the login form need neither a
-          # real key nor a database. Probes run inside the container so they
-          # do not depend on where a remote Docker daemon publishes ports.
-          key="base64:$(openssl rand -base64 32)"
-          docker run -d --name f1-stats-smoke \
-            -e APP_KEY="$key" -e APP_ENV=production -e APP_DEBUG=false \
-            f1-stats:qualification
-          ok=0
-          for _ in $(seq 1 30); do
-            if docker exec f1-stats-smoke curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1; then ok=1; break; fi
-            sleep 2
-          done
-          status=$(docker exec f1-stats-smoke curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/users/login || true)
-          revision=$(docker exec f1-stats-smoke curl -sI http://127.0.0.1:8080/healthz | tr -d '\r' | sed -n 's/^[Xx]-[Ff]1-[Rr]evision: //p' || true)
-          headers=$(docker exec f1-stats-smoke curl -fsSI http://127.0.0.1:8080/users/login | tr -d '\r')
-          grep -Fx 'Strict-Transport-Security: max-age=300' <<< "$headers"
-          grep -E '^Content-Security-Policy-Report-Only: .*report-uri /_csp/report$' <<< "$headers"
-          if grep -q '^Content-Security-Policy:' <<< "$headers"; then exit 1; fi
-          report_status=$(docker exec f1-stats-smoke curl -s -o /dev/null -w '%{http_code}' \
-            -H 'Content-Type: application/csp-report' \
-            --data '{"csp-report":{"document-uri":"https://example.invalid/private?token=discard","effective-directive":"script-src-elem","blocked-uri":"inline"}}' \
-            http://127.0.0.1:8080/_csp/report)
-          test "$report_status" = 204
-          docker logs f1-stats-smoke 2>&1 | grep -F '"event":"csp_violation"'
-          docker logs f1-stats-smoke
-          docker rm -f f1-stats-smoke > /dev/null
-          test "$ok" = 1
-          test "$status" = 200
-          test "$revision" = "$UPSTREAM_SHA"
-          docker image inspect f1-stats:qualification --format '{{.Size}}'
-          docker run --rm --entrypoint php f1-stats:qualification -m
+        run: stack/scripts/build-and-smoke
 
-      # Replays every migration from an empty schema on the DB system's MySQL
-      # version, as an ordinary user like production's, on a network with no way
-      # out. It cannot catch a failure that depends on production data.
       - name: Rehearse migrations on a throwaway database
-        run: |
-          cleanup() {
-            docker rm -fv f1-stats-rehearsal-db > /dev/null 2>&1 || true
-            docker network rm f1-stats-rehearsal > /dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          password=$(openssl rand -hex 24)
-          docker network create --internal f1-stats-rehearsal > /dev/null
-          docker run -d --name f1-stats-rehearsal-db --network f1-stats-rehearsal \
-            -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=f1_2022 \
-            -e MYSQL_USER=f1_stats -e MYSQL_PASSWORD="$password" \
-            docker.io/library/mysql:26.10.0@sha256:7b16ec7caa94ca7e92f4c5ec287de69d2e8738db056ceb629022951a6f6d910b > /dev/null
-          ready=0
-          for _ in $(seq 1 60); do
-            if docker exec -e MYSQL_PWD="$password" f1-stats-rehearsal-db \
-              mysql --protocol=tcp -h 127.0.0.1 -u f1_stats -e 'SELECT 1' f1_2022 > /dev/null 2>&1; then
-              ready=1
-              break
-            fi
-            sleep 3
-          done
-          test "$ready" = 1
-          artisan() {
-            docker run --rm --network f1-stats-rehearsal \
-              -e APP_KEY="base64:$(openssl rand -base64 32)" -e APP_ENV=production -e APP_DEBUG=false \
-              -e DB_CONNECTION=mysql -e DB_HOST=f1-stats-rehearsal-db -e DB_DATABASE=f1_2022 \
-              -e DB_USERNAME=f1_stats -e DB_PASSWORD="$password" \
-              f1-stats:qualification php artisan "$@"
-          }
-          artisan migrate --force
-          artisan migrate:status | tee migrate-status.txt
-          ! grep -q Pending migrate-status.txt
+        run: stack/scripts/rehearse-migrations
 
       - name: Save image for publication
         id: save
@@ -481,3 +411,8 @@ jobs:
             build=${{ needs.build.result }} publish=${{ needs.publish.result }}
             promote=${{ needs.promote.result }} verify=${{ needs.verify.result }}
         run: python3 scripts/f1_stats_release.py linear
+      - name: Start the repair agent
+        if: always() && env.STATE == 'failure'
+        env:
+          T3_HEAL_WEBHOOK_URL: ${{ secrets.T3_HEAL_WEBHOOK_URL }}
+        run: python3 scripts/f1_stats_release.py heal

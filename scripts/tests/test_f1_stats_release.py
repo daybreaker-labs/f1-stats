@@ -356,6 +356,13 @@ class WorkflowGuards(unittest.TestCase):
         self.assertNotIn("environment:", build)
         self.assertIn("github.repository == 'daybreaker-labs/f1-stats'", self.workflow)
 
+    def test_pull_request_build_has_no_credentials_and_its_own_cache(self):
+        check = (Path(__file__).resolve().parents[2] / ".github/workflows/image-check.yml").read_text()
+        self.assertNotIn("secrets.", check)
+        self.assertNotIn("environment:", check)
+        self.assertIn("cache-key: f1-stats-pr-arm64\n", check)
+        self.assertNotIn("f1-stats-pr-arm64", self.workflow)
+
     def test_a_tick_cannot_cancel_a_running_release(self):
         self.assertIn("cancel-in-progress: false", self.workflow)
 
@@ -526,6 +533,44 @@ class PublicOutput(unittest.TestCase):
         ):
             release.create_linear_issue("failure", "details")
         self.assertEqual(stdout.getvalue(), "opened failure issue\n")
+
+
+class StartHeal(unittest.TestCase):
+    values = {
+        "T3_HEAL_WEBHOOK_URL": "https://hook.example/private",
+        "GITHUB_RUN_ID": "123",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "UPSTREAM_SHA": UP,
+        "PACKAGING_SHA": PKG,
+    }
+
+    def heal(self, values):
+        with (
+            mock.patch.dict(os.environ, values, clear=True),
+            mock.patch.object(release, "request") as request,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            release.start_heal()
+        return request, stdout.getvalue()
+
+    def test_sends_identifiers_and_hides_the_url(self):
+        request, output = self.heal(self.values)
+        request.assert_called_once_with(
+            "https://hook.example/private",
+            method="POST",
+            body={
+                "route": "f1-stats-release",
+                "run_id": "123",
+                "run_attempt": "1",
+                "upstream_sha": UP,
+                "packaging_sha": PKG,
+            },
+        )
+        self.assertNotIn("hook.example", output)
+
+    def test_missing_secret_sends_nothing(self):
+        request, _ = self.heal({**self.values, "T3_HEAL_WEBHOOK_URL": ""})
+        request.assert_not_called()
 
 
 class ReleaseTag(unittest.TestCase):

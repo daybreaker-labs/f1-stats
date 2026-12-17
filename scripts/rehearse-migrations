@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Replays every migration from an empty schema on the DB system's MySQL
+# version, as an ordinary user like production's, on a network with no way
+# out. It cannot catch a failure that depends on production data.
+set -euo pipefail
+
+cleanup() {
+  docker rm -fv f1-stats-rehearsal-db > /dev/null 2>&1 || true
+  docker network rm f1-stats-rehearsal > /dev/null 2>&1 || true
+}
+trap cleanup EXIT
+password=$(openssl rand -hex 24)
+docker network create --internal f1-stats-rehearsal > /dev/null
+docker run -d --name f1-stats-rehearsal-db --network f1-stats-rehearsal \
+  -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=f1_2022 \
+  -e MYSQL_USER=f1_stats -e MYSQL_PASSWORD="$password" \
+  docker.io/library/mysql:26.10.0@sha256:7b16ec7caa94ca7e92f4c5ec287de69d2e8738db056ceb629022951a6f6d910b > /dev/null
+ready=0
+for _ in $(seq 1 60); do
+  if docker exec -e MYSQL_PWD="$password" f1-stats-rehearsal-db \
+    mysql --protocol=tcp -h 127.0.0.1 -u f1_stats -e 'SELECT 1' f1_2022 > /dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 3
+done
+test "$ready" = 1
+artisan() {
+  docker run --rm --network f1-stats-rehearsal \
+    -e APP_KEY="base64:$(openssl rand -base64 32)" -e APP_ENV=production -e APP_DEBUG=false \
+    -e DB_CONNECTION=mysql -e DB_HOST=f1-stats-rehearsal-db -e DB_DATABASE=f1_2022 \
+    -e DB_USERNAME=f1_stats -e DB_PASSWORD="$password" \
+    f1-stats:qualification php artisan "$@"
+}
+artisan migrate --force
+artisan migrate:status | tee migrate-status.txt
+! grep -q Pending migrate-status.txt
