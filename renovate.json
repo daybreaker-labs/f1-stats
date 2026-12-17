@@ -17,6 +17,13 @@
       "matchPackageNames": ["docker.io/library/php"],
       "matchUpdateTypes": ["minor"],
       "groupName": null
+    },
+    {
+      "description": "PhpSpreadsheet 1.x, which the app's maatwebsite/excel 3.1 needs, requires PHP below 8.5. Remove this rule once the app's composer.lock allows a newer PHP.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["images/f1-stats/**"],
+      "matchPackageNames": ["docker.io/library/php"],
+      "allowedVersions": "<8.5"
     }
   ]
 }
