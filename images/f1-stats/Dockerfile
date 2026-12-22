@@ -11,11 +11,11 @@
 # One container runs nginx and php-fpm under entrypoint.sh: nginx needs the
 # same public/ tree php-fpm serves, and a single process tree gives Traefik one
 # port and the probes one path through both servers.
-FROM docker.io/library/composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS composer
+FROM docker.io/library/composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
 
 # PHP 8.4 runs past Laravel 13's security support. 8.5 is not usable yet: the
 # PhpSpreadsheet 1.x that maatwebsite/excel 3.1 requires declares <8.5.
-FROM docker.io/library/php:8.4-fpm-trixie@sha256:212c3c9fc09d58f6b1a12b0b4a6a90fd44a209299a67633c2bccbc1dd53c55e0 AS runtime
+FROM docker.io/library/php:8.4-fpm-trixie@sha256:5361cdab417e1b2b01e23634a5e093b12ad3a8c1fbcac4ee9e0e954fad2ba5d7 AS runtime
 COPY apt.conf /etc/apt/apt.conf.d/80-f1-build
 # Runtime installs precede application copies so the persistent arm64 builder
 # can reuse them across upstream releases.
