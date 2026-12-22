@@ -24,9 +24,9 @@ COPY apt.conf /etc/apt/apt.conf.d/80-f1-build
 # already holds at a newer version.
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
     && printf '%s\n' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261027T000000Z trixie main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261027T000000Z trixie-updates main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261027T000000Z trixie-security main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261218T000000Z trixie main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261218T000000Z trixie-updates main' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261218T000000Z trixie-security main' \
         > /etc/apt/sources.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
