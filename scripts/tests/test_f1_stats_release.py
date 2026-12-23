@@ -1,5 +1,8 @@
 import email.message
+import hashlib
+import hmac
 import io
+import json
 import os
 import re
 import subprocess
@@ -553,12 +556,19 @@ class StartHeal(unittest.TestCase):
             release.start_heal()
         return request, stdout.getvalue()
 
+    def sent(self, request):
+        request.assert_called_once()
+        (url,), kwargs = request.call_args
+        self.assertEqual(url, "https://hook.example/private")
+        self.assertEqual(kwargs["method"], "POST")
+        return kwargs["body"], kwargs["headers"]
+
     def test_sends_identifiers_and_hides_the_url(self):
         request, output = self.heal(self.values)
-        request.assert_called_once_with(
-            "https://hook.example/private",
-            method="POST",
-            body={
+        data, _ = self.sent(request)
+        self.assertEqual(
+            json.loads(data),
+            {
                 "route": "f1-stats-release",
                 "run_id": "123",
                 "run_attempt": "1",
@@ -568,9 +578,45 @@ class StartHeal(unittest.TestCase):
         )
         self.assertNotIn("hook.example", output)
 
-    def test_missing_secret_sends_nothing(self):
+    def test_signs_the_exact_bytes_it_sends(self):
+        request, output = self.heal({**self.values, "T3_HEAL_WEBHOOK_SECRET": "test-secret"})
+        data, headers = self.sent(request)
+        self.assertIsInstance(data, bytes)
+        expected = hmac.new(b"test-secret", data, hashlib.sha256).hexdigest()
+        self.assertEqual(headers, {"X-Hub-Signature-256": f"sha256={expected}"})
+        self.assertNotIn("test-secret", output)
+        self.assertEqual(output, "started the repair agent\n")
+
+    def test_known_signature(self):
+        # GitHub's published example for validating webhook deliveries.
+        self.assertEqual(
+            release.heal_signature("It's a Secret to Everybody", b"Hello, World!"),
+            "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+        )
+
+    def test_without_the_signing_secret_sends_unsigned(self):
+        request, output = self.heal(self.values)
+        _, headers = self.sent(request)
+        self.assertEqual(headers, {})
+        self.assertIn("unsigned", output)
+
+    def test_request_sends_bytes_unchanged(self):
+        with mock.patch.object(release.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 200
+            release.request("https://hook.example/private", method="POST", body=b'{"a": 1}')
+        sent = urlopen.call_args.args[0]
+        self.assertEqual(sent.data, b'{"a": 1}')
+        self.assertEqual(sent.get_header("Content-type"), "application/json")
+
+    def test_missing_url_sends_nothing(self):
         request, _ = self.heal({**self.values, "T3_HEAL_WEBHOOK_URL": ""})
         request.assert_not_called()
+
+    def test_only_the_repair_step_gets_the_signing_secret(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/f1-stats-image.yml").read_text()
+        self.assertEqual(workflow.count("secrets.T3_HEAL_WEBHOOK_SECRET"), 1)
+        step = re.search(r"(?ms)^      - name: Start the repair agent\n.*?(?=^      - |^  \S|\Z)", workflow).group()
+        self.assertIn("T3_HEAL_WEBHOOK_SECRET: ${{ secrets.T3_HEAL_WEBHOOK_SECRET }}", step)
 
 
 class ReleaseTag(unittest.TestCase):

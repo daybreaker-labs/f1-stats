@@ -15,6 +15,8 @@ talks to GitHub, Linear or T3 with the one token its job was given.
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import http
 import json
 import os
@@ -48,6 +50,7 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SUFFIX_RE = re.compile(r"^-[a-z0-9][a-z0-9.]{0,15}$")
 
 USER_AGENT = "daybreaker-f1-stats-release"
+HEAL_SIGNATURE_HEADER = "X-Hub-Signature-256"
 # Actions write cannot be limited to one dispatch input.
 BOT_SUFFIX = "[bot]"
 
@@ -205,7 +208,10 @@ def request(
     if token:
         all_headers["Authorization"] = f"Bearer {token}"
     data = None
-    if body is not None:
+    if isinstance(body, bytes):
+        data = body
+        all_headers["Content-Type"] = "application/json"
+    elif body is not None:
         data = json.dumps(body).encode()
         all_headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=all_headers)  # noqa: S310 - fixed https or loopback URL
@@ -462,6 +468,12 @@ def open_linear_issue() -> None:
     )
 
 
+def heal_signature(secret: str, data: bytes) -> str:
+    # GitHub's webhook format, which the T3 task checks: HMAC-SHA256 over the
+    # exact bytes sent, hex, with a sha256= prefix.
+    return "sha256=" + hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
+
+
 def start_heal() -> None:
     url = env("T3_HEAL_WEBHOOK_URL", "")
     if not url:
@@ -469,17 +481,21 @@ def start_heal() -> None:
         return
     # Identifiers only: the agent reads the run itself, so no log text from
     # upstream code travels in the request.
-    request(
-        url,
-        method="POST",
-        body={
-            "route": "f1-stats-release",
-            "run_id": env("GITHUB_RUN_ID"),
-            "run_attempt": env("GITHUB_RUN_ATTEMPT"),
-            "upstream_sha": env("UPSTREAM_SHA"),
-            "packaging_sha": env("PACKAGING_SHA"),
-        },
-    )
+    data = json.dumps({
+        "route": "f1-stats-release",
+        "run_id": env("GITHUB_RUN_ID"),
+        "run_attempt": env("GITHUB_RUN_ATTEMPT"),
+        "upstream_sha": env("UPSTREAM_SHA"),
+        "packaging_sha": env("PACKAGING_SHA"),
+    }).encode()
+    headers = {}
+    secret = env("T3_HEAL_WEBHOOK_SECRET", "")
+    if secret:
+        headers[HEAL_SIGNATURE_HEADER] = heal_signature(secret, data)
+    else:
+        # Until the secret is stored, the task accepts the URL alone.
+        print("signing secret is not set; sending an unsigned request")
+    request(url, method="POST", body=data, headers=headers)
     print("started the repair agent")
 
 
