@@ -38,13 +38,15 @@ After a failed release, the `report` job sends the run ID, run attempt and both 
 
 The webhook URL is a credential: anyone holding it can start the agent. Keep it only in the `T3_HEAL_WEBHOOK_URL` secret of the `release` environment. Delete that secret to turn the agent off; releases and Linear issues keep working without it. A failure in the `resolve` job starts no agent, because the next poll retries it.
 
+The request is also signed ([FOUND-473](https://linear.app/daybreaker-labs/issue/FOUND-473)). The step signs the exact body it sends with HMAC-SHA256, using the `T3_HEAL_WEBHOOK_SECRET` secret of the `release` environment, and puts it in the `X-Hub-Signature-256` header as `sha256=` followed by the hex digest. The T3 task requires that header, with the same secret, hex encoding and `sha256=` prefix. Without the secret the step sends an unsigned request, which the task rejects once it requires a signature. To roll back, turn off **Require signature** on the T3 task first, then revert the change here; the URL alone keeps protecting the task.
+
 ## Configuration
 
 All secrets belong in the `release` environment, restricted to `main`. Only the resolve, publish, promote and report jobs reference it. The build job runs upstream code without these secrets; PR checks run tests and linters only.
 
 | Kind | Names |
 | --- | --- |
-| Environment secrets | `OCIR_AUTH_TOKEN`, `F1_DEPLOY_APP_ID`, `F1_DEPLOY_APP_PRIVATE_KEY`, `F1_STATUS_APP_ID`, `F1_STATUS_APP_PRIVATE_KEY`, `LINEAR_API_KEY`, `T3_HEAL_WEBHOOK_URL` (optional) |
+| Environment secrets | `OCIR_AUTH_TOKEN`, `F1_DEPLOY_APP_ID`, `F1_DEPLOY_APP_PRIVATE_KEY`, `F1_STATUS_APP_ID`, `F1_STATUS_APP_PRIVATE_KEY`, `LINEAR_API_KEY`, `T3_HEAL_WEBHOOK_URL` and `T3_HEAL_WEBHOOK_SECRET` (optional) |
 | Repository variables | `OCIR_USERNAME`, `F1_STATS_AUTO_DEPLOY`, `CI_RUNNER`, `CI_LARGE_RUNNER` |
 | Optional upstream overrides | `F1_STATS_UPSTREAM_OWNER`, `F1_STATS_UPSTREAM_NAME` |
 

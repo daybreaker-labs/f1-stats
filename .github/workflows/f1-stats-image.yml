@@ -415,4 +415,5 @@ jobs:
         if: always() && env.STATE == 'failure'
         env:
           T3_HEAL_WEBHOOK_URL: ${{ secrets.T3_HEAL_WEBHOOK_URL }}
+          T3_HEAL_WEBHOOK_SECRET: ${{ secrets.T3_HEAL_WEBHOOK_SECRET }}
         run: python3 scripts/f1_stats_release.py heal
