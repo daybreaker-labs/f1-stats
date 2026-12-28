@@ -74,9 +74,8 @@ jobs:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15.2'
+      # Runs every 15 minutes, so it uses the runner's own Python: the script is
+      # stdlib only, and setup-python took half of the job.
       - name: Read the deployed release
         id: gitops-token
         if: github.event_name == 'schedule' || inputs.auto
