@@ -63,6 +63,13 @@ The status App has access to the upstream repository. The dispatch App needs
 Actions access to this repository. Infrastructure owners manage repository
 settings, environment policy, App installations and credential custody separately.
 
+## Database access
+
+[Acesso ao banco de dados](docs/acesso-ao-banco.md) is the onboarding guide, in
+Portuguese, for people allowed to reach the production database. Keep addresses,
+usernames and passwords out of it: this repository is public. Access policy and
+database users belong to daybreaker-stack.
+
 ## Checks
 
 The report receiver tests require PHP CLI (8.4 or newer) in addition to Python.
